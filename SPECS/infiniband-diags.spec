@@ -1,19 +1,21 @@
 Summary: OpenFabrics Alliance InfiniBand Diagnostic Tools
 Name: infiniband-diags 
-Version: 1.6.1
-Release: 4%{?dist}
+Version: 1.6.2
+Release: 1%{?dist}
 # Upstream allows either license to be used
 License: GPLv2 or BSD
 Group: System Environment/Libraries
 Url: http://openfabrics.org/
 Source0: http://www.openfabrics.org/downloads/management/%{name}-%{version}.tar.gz
-#Patch0: infiniband-diags-1.5.8-all_hcas.patch
+Patch0: infiniband-diags-1.5.8-all_hcas.patch
 Patch1: infiniband-diags-1.6.1-hostname.patch
+Patch2: infiniband-diags-1.6.2-ibnodes-help.patch
 
 BuildRequires: opensm-devel > 3.3.8, libibumad-devel, libibmad-devel, perl
+BuildRequires: glib2-devel
 Provides: perl(IBswcountlimits)
 Obsoletes: openib-diags < 1.3
-ExclusiveArch: %{ix86} x86_64 ia64 ppc ppc64 %{arm}
+ExcludeArch: s390 s390x
 
 # Find the correct directory to install the perl module into.
 %global _perldir %(perl -e 'use Config; print $Config{installvendorarch};')
@@ -40,8 +42,9 @@ Static libraries for the infiniband-diags library.
 
 %prep
 %setup -q
-#%patch0 -p1 -b .hcas
+%patch0 -p1 -b .hcas
 %patch1 -p1 -b .hostname
+%patch2 -p1 -b .help
 
 %build
 %configure --with-perl-installdir=%{_perldir}
@@ -74,6 +77,15 @@ rm -f $RPM_BUILD_ROOT%{_sbindir}/*.{pl,sh}
 %{_libdir}/*.a
 
 %changelog
+* Thu Jan 23 2014 Doug Ledford <dledford@redhat.com> - 1.6.2-1
+- Update to latest upstream release (resolves bz998816)
+- Revive all_hcas patch (otherwise would be a regression)
+- Fix ibnodes -h output (another regression, bz1054545)
+- Resolves: bz998816, bz1054545
+
+* Fri Dec 27 2013 Daniel Mach <dmach@redhat.com> - 1.6.1-5
+- Mass rebuild 2013-12-27
+
 * Sun Mar 10 2013 Doug Ledford <dledford@redhat.com> - 1.6.1-4
 - Fix hostname usage in set_nodedesc.sh
 
