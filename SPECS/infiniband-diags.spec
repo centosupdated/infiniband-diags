@@ -1,6 +1,6 @@
 Summary: OpenFabrics Alliance InfiniBand Diagnostic Tools
 Name: infiniband-diags 
-Version: 1.6.2
+Version: 1.6.4
 Release: 1%{?dist}
 # Upstream allows either license to be used
 License: GPLv2 or BSD
@@ -77,6 +77,10 @@ rm -f $RPM_BUILD_ROOT%{_sbindir}/*.{pl,sh}
 %{_libdir}/*.a
 
 %changelog
+* Fri Oct 31 2014 Doug Ledford <dledford@redhat.com> - 1.6.4-1
+- Update to latest upstream release
+- Resolves: bz1061586
+
 * Thu Jan 23 2014 Doug Ledford <dledford@redhat.com> - 1.6.2-1
 - Update to latest upstream release (resolves bz998816)
 - Revive all_hcas patch (otherwise would be a regression)
