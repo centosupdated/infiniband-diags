@@ -1,21 +1,27 @@
 Summary: OpenFabrics Alliance InfiniBand Diagnostic Tools
 Name: infiniband-diags 
-Version: 1.6.4
-Release: 1%{?dist}
+Version: 1.6.5
+Release: 3%{?dist}
 # Upstream allows either license to be used
 License: GPLv2 or BSD
 Group: System Environment/Libraries
 Url: http://openfabrics.org/
-Source0: http://www.openfabrics.org/downloads/management/%{name}-%{version}.tar.gz
-Patch0: infiniband-diags-1.5.8-all_hcas.patch
-Patch1: infiniband-diags-1.6.1-hostname.patch
-Patch2: infiniband-diags-1.6.2-ibnodes-help.patch
+Source0: https://www.openfabrics.org/downloads/management/%{name}-%{version}.tar.gz
+Source1: rdma-ndd.service
+# fixes from upstream git:
+Patch1: 0001-infiniband-diags-rdma-ndd-Fix-issues-with-install.patch
+Patch2: 0002-infiniband-diags-rdma-ndd-add-pidfile-option.patch
+Patch3: 0003-perfquery.c-Change-format-of-capability-mask-in-IBWA.patch
+Patch4: 0004-ibqueryerrors-Resource-leak-in-path_record_query.patch
+# RHEL-specific patches:
+Patch5: 0005-Modify-perfquery-to-be-able-to-loop-through-all-HCAs.patch
+Patch6: 0006-Fix-hostname-usage-in-set_nodedesc.sh.patch
+Patch7: 0007-Fix-ibnodes-h-output.patch
 
 BuildRequires: opensm-devel > 3.3.8, libibumad-devel, libibmad-devel, perl
-BuildRequires: glib2-devel
+BuildRequires: glib2-devel, systemd-devel
 Provides: perl(IBswcountlimits)
 Obsoletes: openib-diags < 1.3
-ExcludeArch: s390 s390x
 
 # Find the correct directory to install the perl module into.
 %global _perldir %(perl -e 'use Config; print $Config{installvendorarch};')
@@ -40,11 +46,30 @@ Requires: %{name}-devel = %{version}-%{release}
 %description devel-static
 Static libraries for the infiniband-diags library.
 
+%package -n rdma-ndd
+Summary: Daemon to manage RDMA Node Description
+Group: System Environment/Daemons
+Requires: %{name} = %{version}-%{release}
+# The udev rules in rdma need to be aware of rdma-ndd:
+Conflicts: rdma < 7.2_3.17-2
+Requires(post): systemd
+Requires(preun): systemd
+Requires(postun): systemd
+
+%description -n rdma-ndd
+rdma-ndd is a system daemon which watches for rdma device changes and/or
+hostname changes and updates the Node Description of the rdma devices based
+on those changes.
+
 %prep
 %setup -q
-%patch0 -p1 -b .hcas
-%patch1 -p1 -b .hostname
-%patch2 -p1 -b .help
+%patch1 -p1
+%patch2 -p1
+%patch3 -p1
+%patch4 -p1
+%patch5 -p1 -b .hcas
+%patch6 -p1 -b .hostname
+%patch7 -p1 -b .help
 
 %build
 %configure --with-perl-installdir=%{_perldir}
@@ -55,13 +80,28 @@ make DESTDIR=$RPM_BUILD_ROOT install
 # remove unpackaged files from the buildroot
 rm -f $RPM_BUILD_ROOT%{_libdir}/*.la
 rm -f $RPM_BUILD_ROOT%{_sbindir}/*.{pl,sh}
+rm -f $RPM_BUILD_ROOT%{_sysconfdir}/init.d/rdma-ndd
+# systemd unit file
+mkdir -p %{buildroot}%{_unitdir}
+install -m644 %{SOURCE1} $RPM_BUILD_ROOT%{_unitdir}
 
 %post -p /sbin/ldconfig
 %postun -p /sbin/ldconfig
 
+%post -n rdma-ndd
+%systemd_post rdma-ndd.service
+
+%preun -n rdma-ndd
+%systemd_preun rdma-ndd.service
+
+%postun -n rdma-ndd
+%systemd_postun_with_restart rdma-ndd.service
+
 %files
 %{_sbindir}/*
+%exclude %{_sbindir}/rdma-ndd
 %{_mandir}/man8/*.8*
+%exclude %{_mandir}/man8/rdma-ndd.8*
 %{_libdir}/libibnetdisc.so.*
 %dir %{_sysconfdir}/infiniband-diags
 %config(noreplace) %{_sysconfdir}/infiniband-diags/*
@@ -76,7 +116,28 @@ rm -f $RPM_BUILD_ROOT%{_sbindir}/*.{pl,sh}
 %files devel-static
 %{_libdir}/*.a
 
+%files -n rdma-ndd
+%{_sbindir}/rdma-ndd
+%{_unitdir}/rdma-ndd.service
+%{_mandir}/man8/rdma-ndd.8*
+
 %changelog
+* Mon Jun 22 2015 Michal Schmidt <mschmidt@redhat.com> - 1.6.5-3
+- systemd Requires for scriptlets belong to rdma-ndd too.
+- Related: bz1169968
+
+* Mon Jun 22 2015 Michal Schmidt <mschmidt@redhat.com> - 1.6.5-2
+- Move the Conflicts to the rdma-ndd subpackage.
+- Related: bz1169968
+
+* Mon Jun 22 2015 Michal Schmidt <mschmidt@redhat.com> - 1.6.5-1
+- Update to latest upstream release. Adds rdma-ndd daemon.
+- Rebase patches, cherry-pick fixes from upstream git.
+- Enable build on s390(x).
+- Fixed bogus changelog dates.
+- Add Conflicts with old rdma. It needs to be aware of rdma-ndd.
+- Resolves: bz1169968
+
 * Fri Oct 31 2014 Doug Ledford <dledford@redhat.com> - 1.6.4-1
 - Update to latest upstream release
 - Resolves: bz1061586
@@ -223,7 +284,7 @@ rm -f $RPM_BUILD_ROOT%{_sbindir}/*.{pl,sh}
 - OpenFabrics 1.2.2 release
 - Minor changes to ibswitches and ibhosts output
 
-* Thu Feb 14 2007 Hal Rosenstock <halr@voltaire.com> - 1.2.1
+* Wed Feb 14 2007 Hal Rosenstock <halr@voltaire.com> - 1.2.1
 - OpenFabrics 1.2.1 release
 - Initial release of vendstat tool
 
@@ -285,7 +346,7 @@ rm -f $RPM_BUILD_ROOT%{_sbindir}/*.{pl,sh}
 - dump_lft.sh script added
 - Renamed discover.pl to ibdiscover.pl
 
-* Sun Jun 10 2006 Hal Rosenstock <halr@voltaire.com> - 1.0-1
+* Sat Jun 10 2006 Hal Rosenstock <halr@voltaire.com> - 1.0-1
 - OpenFabrics 1.0 release
 
 * Tue May 30 2006 Hal Rosenstock <halr@voltaire.com> - 1.0.0-rc6

@@ -1,7 +1,19 @@
-diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/perfquery.c
---- infiniband-diags-1.6.2/src/perfquery.c.hcas	2013-08-18 02:08:16.000000000 -0400
-+++ infiniband-diags-1.6.2/src/perfquery.c	2014-01-23 21:48:58.226171379 -0500
-@@ -371,7 +371,7 @@ static void reset_counters(int extended,
+From 1f945b99ffc248d1105d38b521fc0cbfd8a4462a Mon Sep 17 00:00:00 2001
+From: Michal Schmidt <mschmidt@redhat.com>
+Date: Mon, 22 Jun 2015 18:04:29 +0200
+Subject: [PATCH] Modify perfquery to be able to loop through all HCAs in a
+ single host
+
+From: Doug Ledford <dledford@redhat.com>
+---
+ src/perfquery.c | 401 +++++++++++++++++++++++++++++++++-----------------------
+ 1 file changed, 239 insertions(+), 162 deletions(-)
+
+diff --git a/src/perfquery.c b/src/perfquery.c
+index 46451ef53c..9e84828c49 100644
+--- a/src/perfquery.c
++++ b/src/perfquery.c
+@@ -371,7 +371,7 @@ static void reset_counters(int extended, int timeout, int mask,
  static int reset, reset_only, all_ports, loop_ports, port, extended, xmt_sl,
      rcv_sl, xmt_disc, rcv_err, extended_speeds, smpl_ctl, oprcvcounters, flowctlcounters,
      vloppackets, vlopdata, vlxmitflowctlerrors, vlxmitcounters, swportvlcong,
@@ -10,7 +22,7 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
  static int ports[MAX_PORTS];
  static int ports_count;
  
-@@ -651,12 +651,17 @@ static int process_opt(void *context, in
+@@ -687,12 +687,17 @@ static int process_opt(void *context, int ch, char *optarg)
  	case 'R':
  		reset_only++;
  		break;
@@ -28,7 +40,7 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
  int main(int argc, char **argv)
  {
  	int mgmt_classes[3] = { IB_SMI_CLASS, IB_SA_CLASS, IB_PERFORMANCE_CLASS };
-@@ -671,6 +676,9 @@ int main(int argc, char **argv)
+@@ -707,6 +712,9 @@ int main(int argc, char **argv)
  	int enhancedport0;
  	char *tmpstr;
  	int i;
@@ -38,7 +50,7 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
  
  	const struct ibdiag_opt opts[] = {
  		{"extended", 'x', 0, NULL, "show extended port counters"},
-@@ -693,6 +701,8 @@ int main(int argc, char **argv)
+@@ -729,6 +737,8 @@ int main(int argc, char **argv)
  		{"vlxmittimecc", 12, 0, NULL, "show VL Xmit Time congestion control counters"},
  		{"smplctl", 'c', 0, NULL, "show samples control"},
  		{"all_ports", 'a', 0, NULL, "show aggregated counters"},
@@ -47,7 +59,7 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
  		{"loop_ports", 'l', 0, NULL, "iterate through each port"},
  		{"reset_after_read", 'r', 0, NULL, "reset counters after read"},
  		{"Reset_only", 'R', 0, NULL, "only reset counters"},
-@@ -701,10 +711,12 @@ int main(int argc, char **argv)
+@@ -737,10 +747,12 @@ int main(int argc, char **argv)
  	char usage_args[] = " [<lid|guid> [[port(s)] [reset_mask]]]";
  	const char *usage_examples[] = {
  		"\t\t# read local port's performance counters",
@@ -60,7 +72,7 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
  		"-x -r 32 1\t# read extended performance counters and reset",
  		"-R 0x20 1\t# reset performance counters of port 1 only",
  		"-x -R 0x20 1\t# reset extended performance counters of port 1 only",
-@@ -724,6 +736,18 @@ int main(int argc, char **argv)
+@@ -760,6 +772,18 @@ int main(int argc, char **argv)
  	argc -= optind;
  	argv += optind;
  
@@ -79,24 +91,13 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
  	if (argc > 1) {
  		if (strchr(argv[1], ',')) {
  			tmpstr = strtok(argv[1], ",");
-@@ -758,199 +782,252 @@ int main(int argc, char **argv)
+@@ -794,199 +818,252 @@ int main(int argc, char **argv)
  		mask = ext_mask;
  	}
  
 -	srcport = mad_rpc_open_port(ibd_ca, ibd_ca_port, mgmt_classes, 3);
 -	if (!srcport)
 -		IBEXIT("Failed to open '%s' port '%d'", ibd_ca, ibd_ca_port);
--
--	smp_mkey_set(srcport, ibd_mkey);
--
--	if (argc) {
--		if (resolve_portid_str(ibd_ca, ibd_ca_port, &portid, argv[0],
--				       ibd_dest_type, ibd_sm_id, srcport) < 0)
--			IBEXIT("can't resolve destination port %s", argv[0]);
--	} else {
--		if (resolve_self(ibd_ca, ibd_ca_port, &portid, &port, 0) < 0)
--			IBEXIT("can't resolve self port %s", argv[0]);
--	}
 +	if (all_hcas) {
 +		if (umad_init() < 0)
 +			IBEXIT("Failed to initialize libibumad");
@@ -108,7 +109,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +		ibd_ca = name_list[cur_name++];
 +		ibd_ca_port = start_port;
 +	}
-+
+ 
+-	smp_mkey_set(srcport, ibd_mkey);
 +	do {
 +		if (all_hcas && strncmp(ca.ports[ibd_ca_port]->link_layer,
 +					"InfiniBand", 10))
@@ -123,25 +125,16 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			exit(0);
 +		}
  
--	/* PerfMgt ClassPortInfo is a required attribute */
--	memset(pc, 0, sizeof(pc));
--	if (!pma_query_via(pc, &portid, port, ibd_timeout, CLASS_PORT_INFO,
--			   srcport))
--		IBEXIT("classportinfo query");
--	/* ClassPortInfo should be supported as part of libibmad */
--	memcpy(&cap_mask, pc + 2, sizeof(cap_mask));	/* CapabilityMask */
--	if (!(cap_mask & IB_PM_ALL_PORT_SELECT)) {	/* bit 8 is AllPortSelect */
--		if (!all_ports && port == ALL_PORTS)
--			IBEXIT("AllPortSelect not supported");
--		if (all_ports && port == ALL_PORTS)
--			all_ports_loop = 1;
+-	if (argc) {
+-		if (resolve_portid_str(ibd_ca, ibd_ca_port, &portid, argv[0],
+-				       ibd_dest_type, ibd_sm_id, srcport) < 0)
+-			IBEXIT("can't resolve destination port %s", argv[0]);
+-	} else {
+-		if (resolve_self(ibd_ca, ibd_ca_port, &portid, &port, 0) < 0)
+-			IBEXIT("can't resolve self port %s", argv[0]);
 -	}
 +		smp_mkey_set(srcport, ibd_mkey);
- 
--	if (xmt_sl) {
--		xmt_sl_query(&portid, port, mask);
--		goto done;
--	}
++
 +		if (argc) {
 +			if (resolve_portid_str(ibd_ca, ibd_ca_port, &portid,
 +					       argv[0], ibd_dest_type,
@@ -154,9 +147,18 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +				IBEXIT("can't resolve self port %s", argv[0]);
 +		}
  
--	if (rcv_sl) {
--		rcv_sl_query(&portid, port, mask);
--		goto done;
+-	/* PerfMgt ClassPortInfo is a required attribute */
+-	memset(pc, 0, sizeof(pc));
+-	if (!pma_query_via(pc, &portid, port, ibd_timeout, CLASS_PORT_INFO,
+-			   srcport))
+-		IBEXIT("classportinfo query");
+-	/* ClassPortInfo should be supported as part of libibmad */
+-	memcpy(&cap_mask, pc + 2, sizeof(cap_mask));	/* CapabilityMask */
+-	if (!(cap_mask & IB_PM_ALL_PORT_SELECT)) {	/* bit 8 is AllPortSelect */
+-		if (!all_ports && port == ALL_PORTS)
+-			IBEXIT("AllPortSelect not supported");
+-		if (all_ports && port == ALL_PORTS)
+-			all_ports_loop = 1;
 -	}
 +		/* PerfMgt ClassPortInfo is a required attribute */
 +		memset(pc, 0, sizeof(pc));
@@ -173,8 +175,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +				all_ports_loop = 1;
 +		}
  
--	if (xmt_disc) {
--		xmt_disc_query(&portid, port, mask);
+-	if (xmt_sl) {
+-		xmt_sl_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (xmt_sl) {
@@ -182,8 +184,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (rcv_err) {
--		rcv_err_query(&portid, port, mask);
+-	if (rcv_sl) {
+-		rcv_sl_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (rcv_sl) {
@@ -191,8 +193,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (extended_speeds) {
--		extended_speeds_query(&portid, port, ext_mask);
+-	if (xmt_disc) {
+-		xmt_disc_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (xmt_disc) {
@@ -200,8 +202,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (oprcvcounters) {
--		oprcvcounters_query(&portid, port, mask);
+-	if (rcv_err) {
+-		rcv_err_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (rcv_err) {
@@ -209,17 +211,17 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (flowctlcounters) {
--		flowctlcounters_query(&portid, port, mask);
+-	if (extended_speeds) {
+-		extended_speeds_query(&portid, port, ext_mask, cap_mask);
 -		goto done;
 -	}
 +		if (extended_speeds) {
-+			extended_speeds_query(&portid, port, ext_mask);
++			extended_speeds_query(&portid, port, ext_mask, cap_mask);
 +			goto done;
 +		}
  
--	if (vloppackets) {
--		vloppackets_query(&portid, port, mask);
+-	if (oprcvcounters) {
+-		oprcvcounters_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (oprcvcounters) {
@@ -227,8 +229,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (vlopdata) {
--		vlopdata_query(&portid, port, mask);
+-	if (flowctlcounters) {
+-		flowctlcounters_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (flowctlcounters) {
@@ -236,8 +238,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (vlxmitflowctlerrors) {
--		vlxmitflowctlerrors_query(&portid, port, mask);
+-	if (vloppackets) {
+-		vloppackets_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (vloppackets) {
@@ -245,8 +247,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (vlxmitcounters) {
--		vlxmitcounters_query(&portid, port, mask);
+-	if (vlopdata) {
+-		vlopdata_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (vlopdata) {
@@ -254,8 +256,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (swportvlcong) {
--		swportvlcong_query(&portid, port, mask);
+-	if (vlxmitflowctlerrors) {
+-		vlxmitflowctlerrors_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (vlxmitflowctlerrors) {
@@ -263,8 +265,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (rcvcc) {
--		rcvcc_query(&portid, port, mask);
+-	if (vlxmitcounters) {
+-		vlxmitcounters_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (vlxmitcounters) {
@@ -272,8 +274,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (slrcvfecn) {
--		slrcvfecn_query(&portid, port, mask);
+-	if (swportvlcong) {
+-		swportvlcong_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (swportvlcong) {
@@ -281,8 +283,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (slrcvbecn) {
--		slrcvbecn_query(&portid, port, mask);
+-	if (rcvcc) {
+-		rcvcc_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (rcvcc) {
@@ -290,8 +292,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (xmitcc) {
--		xmitcc_query(&portid, port, mask);
+-	if (slrcvfecn) {
+-		slrcvfecn_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (slrcvfecn) {
@@ -299,8 +301,8 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (vlxmittimecc) {
--		vlxmittimecc_query(&portid, port, mask);
+-	if (slrcvbecn) {
+-		slrcvbecn_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (slrcvbecn) {
@@ -308,24 +310,33 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			goto done;
 +		}
  
--	if (smpl_ctl) {
--		dump_portsamples_control(&portid, port);
+-	if (xmitcc) {
+-		xmitcc_query(&portid, port, mask);
 -		goto done;
 -	}
 +		if (xmitcc) {
 +			xmitcc_query(&portid, port, mask);
 +			goto done;
 +		}
-+
+ 
+-	if (vlxmittimecc) {
+-		vlxmittimecc_query(&portid, port, mask);
+-		goto done;
+-	}
 +		if (vlxmittimecc) {
 +			vlxmittimecc_query(&portid, port, mask);
 +			goto done;
 +		}
  
+-	if (smpl_ctl) {
+-		dump_portsamples_control(&portid, port);
+-		goto done;
+-	}
 +		if (smpl_ctl) {
 +			dump_portsamples_control(&portid, port);
 +			goto done;
 +		}
+ 
  
 -	if (all_ports_loop || (loop_ports && (all_ports || port == ALL_PORTS))) {
 -		if (smp_query_via(data, &portid, IB_ATTR_NODE_INFO, 0, 0,
@@ -335,7 +346,7 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 -		mad_decode_field(data, IB_NODE_NPORTS_F, &num_ports);
 -		if (!num_ports)
 -			IBEXIT("smp query nodeinfo: num ports invalid");
- 
+-
 -		if (node_type == IB_NODE_SWITCH) {
 -			if (smp_query_via(data, &portid, IB_ATTR_SWITCH_INFO,
 +		if (all_ports_loop || (loop_ports &&
@@ -347,11 +358,6 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 -			    mad_get_field(data, 0, IB_SW_ENHANCED_PORT0_F);
 -			if (enhancedport0)
 -				start_port = 0;
--		}
--		if (all_ports_loop && !loop_ports)
--			IBWARN
--			    ("Emulating AllPortSelect by iterating through all ports");
--	}
 +			node_type = mad_get_field(data, 0, IB_NODE_TYPE_F);
 +			mad_decode_field(data, IB_NODE_NPORTS_F, &num_ports);
 +			if (!num_ports)
@@ -370,13 +376,15 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +			if (all_ports_loop && !loop_ports)
 +				IBWARN("Emulating AllPortSelect by iterating "
 +				       "through all ports");
-+		}
+ 		}
+-		if (all_ports_loop && !loop_ports)
+-			IBWARN
+-			    ("Emulating AllPortSelect by iterating through all ports");
+-	}
  
 -	if (reset_only)
 -		goto do_reset;
-+		if (reset_only)
-+			goto do_reset;
- 
+-
 -	if (all_ports_loop || (loop_ports && (all_ports || port == ALL_PORTS))) {
 -		for (i = start_port; i <= num_ports; i++)
 -			dump_perfcounters(extended, ibd_timeout, cap_mask,
@@ -392,6 +400,9 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 -		}
 -	} else if (ports_count > 1) {
 -		for (i = 0; i < ports_count; i++)
++		if (reset_only)
++			goto do_reset;
++
 +		if (all_ports_loop || (loop_ports &&
 +				       (all_ports || port == ALL_PORTS))) {
 +			for (i = start_port; i <= num_ports; i++)
@@ -494,3 +505,6 @@ diff -up infiniband-diags-1.6.2/src/perfquery.c.hcas infiniband-diags-1.6.2/src/
 +	} while (ibd_ca);
  	exit(0);
  }
+-- 
+2.4.3
+
